@@ -69,6 +69,7 @@ devboard は全プロジェクトで共有するので、プロジェクトの�
 - `hiddenPaths`: `recall` が、触ったタスクの説明・メモ・結び付いた教訓の本文を返さないパスの接頭辞（最終評価用の資料など）。既定は空
 - `rules.profile`: `autodev`（既定）は、書き込みの決まり（メモの無い done・cancelled・blocked、AI のタスクの review、子が残る親の done、動かした結果の無い振る舞いのタスクの done）を使う。`none` は使わない。つながりの検査（存在しない親・依存・原因、循環）は、どちらでも使う
   - `autodev` では、`bug` のラベルのタスクを、メモに「見逃した検査: …」の行が無いまま done にすると記録する（observe。断らない）。記録はタスクの履歴の `rule.observed` に残り、`get_overview` の `escapes.closedWithoutMissedCheck` で数える。不具合を持ち込んだタスクを `causedBy` に結ぶと、`escapes` と活動の画面に、done の後に不具合が出た率が出る
+  - `autodev` では、メモの「動かした: `コマンド` → 結果」の行を、検証の道具が残した実行の記録（autodev の `verify/src/run-log.ts` が `<git の共通のディレクトリ>/autodev/runs.jsonl` に書く。`AUTODEV_RUN_LOG` で変えられる）と照らし、タスクを作ってから、コマンドの語と同じ名前の道具（`verify:app`、`screenshot` など）の記録が無ければ `unrecorded-run` として記録する（observe。断らない）。記録のファイルが無いプロジェクトでは見ない
 - `rules.verificationHint`: 「動かした: `コマンド` → 結果」の書き方を断るときの案内の続き。プロジェクトの確かめる手段（文書や道具の名前）を書く
 - 知らない項目や壊れた JSON は、ファイルの名前を添えて断る
 

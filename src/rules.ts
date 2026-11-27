@@ -102,20 +102,24 @@ function isCheckOnly(command: string): boolean {
   return true;
 }
 
-// 「動かした: `コマンド` → 結果」の行。テストと静的な検査ではないコマンドと、その結果の両方が要る
-export function hasRunEvidence(text: string): boolean {
-  return [...text.matchAll(/^[\s>*-]*動かした\s*[:：](.*)$/gm)].some(([, line = ""]) => {
+// 「動かした: `コマンド` → 結果」の行が挙げた、テストと静的な検査ではないコマンド。結果の書かれていない行のものは数えない
+export function runEvidenceCommands(text: string): string[] {
+  return [...text.matchAll(/^[\s>*-]*動かした\s*[:：](.*)$/gm)].flatMap(([, line = ""]) => {
     // コマンドの中の矢印（`a -> b`）で区切らないように、コードの中身を伏せてから探す
     const arrow = line.replace(/`[^`]*`/g, (code) => "_".repeat(code.length)).search(/→|->/);
-    if (arrow < 0) return false;
+    if (arrow < 0) return [];
     const result = line
       .slice(arrow)
       .replace(/^(→|->)/, "")
       .trim();
-    const commands = [...line.slice(0, arrow).matchAll(/`([^`]+)`/g)].map(([, command = ""]) => command);
-    return Boolean(result) && commands.some((command) => !isCheckOnly(command));
+    if (!result) return [];
+    return [...line.slice(0, arrow).matchAll(/`([^`]+)`/g)]
+      .map(([, command = ""]) => command)
+      .filter((command) => !isCheckOnly(command));
   });
 }
+
+export const hasRunEvidence = (text: string): boolean => runEvidenceCommands(text).length > 0;
 
 // docs だけを変えるタスクは、読めば確かめられる
 const isDocument = (path: string) => path.startsWith("docs/") || path.endsWith(".md");
@@ -140,6 +144,11 @@ const missedCheckMessage =
   "bug を done にするときは、メモに「見逃した検査: …」の行を書く（足したテスト・筋書きの段・教訓・シナリオのどれか、または足さない理由）。" +
   "持ち込んだタスクが分かれば causedBy に結ぶ";
 
+function newlyClosed(before: Task[], after: Task[]): Task[] {
+  const wasDone = new Set(before.filter((t) => t.status === "done").map((t) => t.id));
+  return after.filter((t) => t.status === "done" && !wasDone.has(t.id));
+}
+
 // この変更で done になったタスクのうち、閉じ方の決まりに合わないもの。
 // 動かした結果: 振る舞いを変えたかは、予定（paths）と、コミットが実際に変えたファイル（committedFiles）の両方で見る。paths を書かずに閉じても抜けられないように
 export function closingProblems(
@@ -148,8 +157,7 @@ export function closingProblems(
   committedFiles: (id: string) => string[] = () => [],
 ): RuleProblem[] {
   if (readConfig().rules.profile === "none") return [];
-  const wasDone = new Set(before.filter((t) => t.status === "done").map((t) => t.id));
-  const closed = after.filter((t) => t.status === "done" && !wasDone.has(t.id));
+  const closed = newlyClosed(before, after);
   const unverified = closed
     .filter((t) => !t.notes.some((note) => hasRunEvidence(note.text)))
     .filter((t) => [...t.paths, ...committedFiles(t.id)].some((path) => !isDocument(path)))
@@ -160,9 +168,40 @@ export function closingProblems(
   return [...unverified, ...unexplainedBugs];
 }
 
+// 検証の道具が残した実行の記録（autodev の verify/src/run-log.ts）のうち、照らすのに使うところ
+export type RunRecord = { tool: string; at: string };
+
+export const UNRECORDED_RUN = "unrecorded-run";
+
+const unrecordedRunMessage =
+  "「動かした」の行のコマンドに、検証の道具が残した実行の記録が無い（タスクを作ってからの記録を、コマンドの語と道具の名前で照らした）。" +
+  "記録を残す道具（verify:app、autodev screenshot など）で動かしたなら、そのコマンドを行に書く";
+
+// この変更で done になったタスクのうち、「動かした」の行のコマンドに当たる実行の記録が無いもの。
+// 記録は、照らすタスクがあるときだけ読む。読んで null（記録が無い）なら、記録を残す道具を使っていないプロジェクトなので見ない
+export function unrecordedRunProblems(
+  before: Task[],
+  after: Task[],
+  readRuns: () => RunRecord[] | null,
+): RuleProblem[] {
+  if (readConfig().rules.profile === "none") return [];
+  const claimed = newlyClosed(before, after)
+    .map((task) => ({ task, commands: task.notes.flatMap((note) => runEvidenceCommands(note.text)) }))
+    .filter(({ commands }) => commands.length > 0);
+  if (claimed.length === 0) return [];
+  const runs = readRuns();
+  if (runs === null) return [];
+  return claimed
+    .filter(({ task, commands }) => {
+      const words = new Set(commands.flatMap((command) => command.split(/\s+/)));
+      return !runs.some((run) => run.at >= task.created && words.has(run.tool));
+    })
+    .map(({ task }) => ({ task: task.id, check: UNRECORDED_RUN, message: unrecordedRunMessage }));
+}
+
 // enforce は書き込みを断る。observe は断らずに記録する（新しい決まりは observe で始め、誤検出が無いと分かってから enforce にする）。
 // 名前の無い検査は enforce
-const CHECK_MODES: Record<string, "observe" | "enforce"> = { [MISSED_CHECK]: "observe" };
+const CHECK_MODES: Record<string, "observe" | "enforce"> = { [MISSED_CHECK]: "observe", [UNRECORDED_RUN]: "observe" };
 
 export function splitByMode(problems: RuleProblem[]): { enforced: RuleProblem[]; observed: RuleProblem[] } {
   const observing = (p: RuleProblem) => CHECK_MODES[p.check] === "observe";

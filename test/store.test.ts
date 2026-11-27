@@ -1,6 +1,6 @@
 import { test, before } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { useTempBoard } from "./temp-board.ts";
 
@@ -99,4 +99,28 @@ test("bug を「見逃した検査」の行なしで done にすると、断ら�
   const ok = store.updateTask(explained.id, { status: "done", note: "直した\n見逃した検査: 境界のテストを足した" });
   assert.equal(ok.observed, undefined);
   assert.deepEqual(observedOf(explained.id), []);
+});
+
+test("「動かした」の行に実行の記録が無ければ、断らずに記録する", () => {
+  const log = join(root, "runs.jsonl");
+  process.env.AUTODEV_RUN_LOG = log;
+  try {
+    const observedChecks = (id: string) =>
+      store.taskHistory(id).filter((e) => e.kind === "rule.observed").map((e) => (e.data as { check: string }).check);
+    const evidence = "動かした: `pnpm verify:app` → 通った";
+    const unrecorded = store.createTask({ title: "記録なし", paths: ["src/"] });
+    writeFileSync(log, `${JSON.stringify({ v: 1, tool: "screenshot", at: new Date().toISOString() })}\nnot json\n`);
+    const closed = store.updateTask(unrecorded.id, { status: "done", note: evidence });
+    assert.equal(closed.status, "done");
+    assert.deepEqual(closed.observed?.map((p) => p.check), ["unrecorded-run"]);
+    assert.deepEqual(observedChecks(unrecorded.id), ["unrecorded-run"]);
+
+    const recorded = store.createTask({ title: "記録あり", paths: ["src/"] });
+    writeFileSync(log, `${JSON.stringify({ v: 1, tool: "verify:app", at: new Date().toISOString() })}\n`, { flag: "a" });
+    const ok = store.updateTask(recorded.id, { status: "done", note: evidence });
+    assert.equal(ok.observed, undefined);
+    assert.deepEqual(observedChecks(recorded.id), []);
+  } finally {
+    delete process.env.AUTODEV_RUN_LOG;
+  }
 });

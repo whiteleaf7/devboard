@@ -7,9 +7,16 @@ import type { z } from "zod";
 import { appendEvent, board, eventsOf, write, type BoardEvent } from "./board-db.ts";
 import { readDecisions } from "./decisions.ts";
 import { describeTasks, type TaskView } from "./describe.ts";
-import { committedFiles, readGit } from "./git.ts";
+import { committedFiles, readGit, readRunRecords } from "./git.ts";
 import { repoRoot } from "./repo-root.ts";
-import { closingProblems, introducedProblems, ruleProblems, splitByMode, type RuleProblem } from "./rules.ts";
+import {
+  closingProblems,
+  introducedProblems,
+  ruleProblems,
+  splitByMode,
+  unrecordedRunProblems,
+  type RuleProblem,
+} from "./rules.ts";
 import {
   Lesson,
   LessonInput,
@@ -135,6 +142,7 @@ function checkRules(before: Task[], after: Task[]): RuleProblem[] {
   const { enforced, observed } = splitByMode([
     ...introducedProblems(ruleProblems(before, milestones), ruleProblems(after, milestones)),
     ...closingProblems(before, after, committedFiles),
+    ...unrecordedRunProblems(before, after, readRunRecords),
   ]);
   if (enforced.length) throw new Error(enforced.map((p) => `${p.task}: ${p.message}`).join("\n"));
   return observed;

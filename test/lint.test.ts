@@ -8,6 +8,7 @@ import {
   introducedProblems,
   ruleProblems,
   splitByMode,
+  unrecordedRunProblems,
 } from "../src/rules.ts";
 import { Task } from "../src/schema.ts";
 
@@ -183,4 +184,34 @@ test("形式の崩れた決定記録を見つける", () => {
   assert.deepEqual(decisionChecks([decision("0001"), { ...decision("0001"), file: "docs/decisions/0001-other.md" }]), [
     "invalid-decision",
   ]);
+});
+
+test("「動かした」の行のコマンドに当たる実行の記録が無いときだけ見つける", () => {
+  const ran = (command: string) => ({ ...note, text: `動かした: \`${command}\` → 3 枚撮れた` });
+  const closing = (notes: unknown[], runs: { tool: string; at: string }[] | null) =>
+    unrecordedRunProblems(
+      [task("T-001", { status: "doing" })],
+      [task("T-001", { status: "done", paths: ["src/"], notes })],
+      () => runs,
+    ).map((p) => p.check);
+  const after = "2026-11-13T00:00:00.000Z";
+  const verify = { tool: "verify:app", at: after };
+  assert.deepEqual(closing([ran("pnpm verify:app --skip-build")], [verify]), [], "道具の名前がコマンドの語にある");
+  assert.deepEqual(closing([ran("pnpm verify:app")], []), ["unrecorded-run"], "記録が無い");
+  assert.deepEqual(closing([ran("pnpm verify:app")], [{ ...verify, at: "2026-11-11T00:00:00.000Z" }]), ["unrecorded-run"], "タスクより前の記録");
+  assert.deepEqual(closing([ran("autodev screenshot http://127.0.0.1/ a.png")], [verify]), ["unrecorded-run"], "別の道具の記録");
+  assert.deepEqual(closing([ran("pnpm verify:app")], null), [], "記録の置き場所が無いプロジェクト");
+  assert.deepEqual(closing([note], []), [], "「動かした」の行が無い（unverified-done が受け持つ）");
+  assert.deepEqual(closing([ran("pnpm test")], []), [], "テストだけの行は証拠に数えない");
+  let read = 0;
+  unrecordedRunProblems([], [task("T-001")], () => {
+    read += 1;
+    return [];
+  });
+  assert.equal(read, 0, "閉じたタスクが無ければ記録を読まない");
+  assert.deepEqual(
+    splitByMode(unrecordedRunProblems([], [task("T-001", { status: "done", notes: [ran("pnpm verify:app")] })], () => [])).enforced,
+    [],
+    "断らずに記録する側",
+  );
 });
